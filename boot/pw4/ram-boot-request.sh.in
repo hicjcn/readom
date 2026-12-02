@@ -1,0 +1,14 @@
+# The shell will not regain control on a successful RAM jump. Publish and
+# sync only the request so a later restart can distinguish a returned guard.
+request_report=$("$B" mktemp "$report_dir/.launch.XXXXXX") || fail ram_boot_report_failed
+if ! { "$B" cat "$report" && printf '%s\n' 'result=ram_boot_requested'; } > "$request_report" ||
+   ! "$B" mv "$request_report" "$report_dir/report.txt"; then
+    "$B" rm -f "$request_report"
+    fail ram_boot_report_failed
+fi
+"$B" sync || fail ram_boot_sync_failed
+@VOLUME_FREEZE@
+printf '%s' 2 > "$core_device"
+core_request_status=$?
+@VOLUME_THAW@
+[ "$core_request_status" -eq 0 ] || fail core_request_failed

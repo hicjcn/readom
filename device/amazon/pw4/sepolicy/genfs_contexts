@@ -1,0 +1,18 @@
+# PW4 sysfs (i.MX6SLL device tree, 4.1 kernel): the PW3 labels of
+# device/amazon/pw3/sepolicy/genfs_contexts for the PW4's own devices.
+# LM3695 frontlight: the lights HAL writes brightness, the power HAL bl_power.
+genfscon sysfs /devices/soc0/soc/2100000.aips-bus/21a0000.i2c/i2c-0/0-0063/lm3695-backlight.0/backlight/bl u:object_r:sysfs_leds:s0
+genfscon sysfs /devices/soc0/soc/2100000.aips-bus/21a0000.i2c/i2c-0/0-0063/lm3695-backlight.0/backlight/bl/bl_power u:object_r:sysfs_pw3_bl_power:s0
+# BD71827 PMIC: battery and charger for healthd.
+genfscon sysfs /devices/soc0/soc/2100000.aips-bus/21a0000.i2c/i2c-0/0-004b/bd71827-power/power_supply/bd71827_bat u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/soc0/soc/2100000.aips-bus/21a0000.i2c/i2c-0/0-004b/bd71827-power/power_supply/bd71827_ac u:object_r:sysfs_batteryinfo:s0
+# Goodix touch lock (gt9xx /proc/touch): the power HAL writes lock/unlock at
+# screen off/on so that touches do not abort autosuspend.
+genfscon proc /touch u:object_r:pw4_proc_touch:s0
+# Bluetooth power (kernel bt-prep 0005: rfkill switch of bt_pwr_ctrl). The HAL
+# writes rfkillN/state (system/sepolicy/public/hal_bluetooth.te:19-20).
+genfscon sysfs /devices/soc0/bt_pwr_ctrl/rfkill u:object_r:sysfs_bluetooth_writable:s0
+# The stock driver's /proc/bluetooth (btenable, sleep/{uart_clk,proto,btwake}),
+# unused by libbt; labelled so that a later LPM step can use it
+# (public/hal_bluetooth.te:27).
+genfscon proc /bluetooth u:object_r:proc_bluetooth_writable:s0

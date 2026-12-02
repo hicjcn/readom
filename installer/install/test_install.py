@@ -435,6 +435,17 @@ def main():
         T = Tests(binary, tmp)
         img = lambda u, n: (u / 'android' / n).read_bytes() if (u / 'android' / n).exists() else None
 
+        local = Release(tmp, 'local', sys1, p1, template, data, payload_url=[])
+        u, w = T.store()
+        r = T.run(local, u, w, 'online=1')
+        T.check('local-only install with missing payload asks for a copy',
+                r['code'] == 202 and r['downloads'] == 0 and 'copy %s to documents/' % local.payload_name in r['out']
+                and state(u) is None and img(u, 'system.img') is None and img(u, 'data.img') is None, r)
+        (u / 'documents' / local.payload_name).write_bytes(p1)
+        r = T.run(local, u, w, 'online=0')
+        T.check('local-only install uses the package while offline',
+                r['code'] == 0 and r['downloads'] == 0 and img(u, 'system.img') == sys1 and img(u, 'data.img') == data, r)
+
         # A first install from a payload copied into documents/.
         u, w = T.store()
         (u / 'documents' / v1.payload_name).write_bytes(p1)

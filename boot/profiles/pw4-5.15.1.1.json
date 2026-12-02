@@ -1,0 +1,107 @@
+{
+  "description": "Kindle Paperwhite 4 (10th generation, i.MX6SLL, device tree) on stock firmware 5.15.1.1: the stock kernel the handoff module loads into, and the physical plan of the jump. The three stock function sizes and hashes were read from the owner's device on 2026-11-30 (tools/pw4-stock-functions-probe.sh, then tools/pw4-profile.py).",
+  "supported_zh": "Kindle Paperwhite 4（第 10 代，2018 年款），固件 5.15.1.1",
+  "supported_en": "Kindle Paperwhite (10th generation, 2018), firmware 5.15.1.1",
+  "module_profile": 3,
+  "compatible": "fsl,imx6sll",
+  "compatible_why": "a device-tree boot has no machine number (__machine_arch_type is ~0); the SoC compatible is what the stock tree's root node and the next kernel's DT_MACHINE_START both name",
+  "boot_ram_base": "0x80000000",
+  "identity_limit": "0xa0000000",
+  "identity_limit_why": "2G/2G: PAGE_OFFSET == PHYS_OFFSET == 0x80000000, so the kernel's lowmem is one to one up to the end of the 512 MiB of RAM; the private table clears only the user half below the module area (0x7f000000) and copies the rest (handoff/private-table.h)",
+  "cmdline_base": "consoleblank=0 uart_at_4m quiet secure_cpu=1 androidboot.secure_cpu=1 androidboot.prod=1 androidboot.unlocked_kernel=false",
+  "cmdline_base_why": "Verified with the 5.15.1.1 stock-functions probe. The device supplies console, root and rootwait separately; dd_fdt_firmware() removes those three options.",
+  "stock_kernel_release": "4.1.15-lab126",
+  "stock_kernel_version": "#1 SMP PREEMPT Fri Feb 10 03:39:26 UTC 2023",
+  "midr": "0x414fc091",
+  "midr_why": "Cortex-A9 r4p1, from the device's /proc/cpuinfo (implementer 0x41, variant 0x4, part 0xc09, revision 1)",
+  "prrr": "0x000a81a8",
+  "nmrr": "0x40e040e0",
+  "prrr_nmrr_why": "measured by the first device PROBE (2026-11-23): PRRR 0x000a81a8, NMRR 0x40e040e0, TTBR0 walk attributes 0x59, ACTLR 0xe (SMP bit clear): the SMP_ON_UP kernel found itself on one core and took the UP values, the same as PW3's",
+  "ram": [
+    [
+      "0x80000000",
+      "0x20000000"
+    ]
+  ],
+  "forbidden": [
+    [
+      "0x88000000",
+      "0x18000000"
+    ]
+  ],
+  "forbidden_why": "destinations stay in the low 128 MiB; above it are the EPDC reservation (0x9b000000, 3 MiB), the printk buffer (0x9be00000) and the Falcon BIOS (0x9ffc0000-0x9fff0000), which the next kernel needs as the stock one left them",
+  "device_archive_max": 12582912,
+  "footprint_profile": "pw4",
+  "stock_functions": {
+    "pm_test_show": {
+      "bytes": 116,
+      "sha256": "c68f611a88bc0f90d03605ad5ec15bba4c42ccc4e165a084094af577c6e52e5b"
+    },
+    "l2c210_flush_all": {
+      "bytes": 96,
+      "sha256": "6ba191cda2948bee7fe673b71bcf82c000e1bdac89cc298ae593674c5bec1315"
+    },
+    "l2c310_disable": {
+      "bytes": 40,
+      "sha256": "c63b44454ed73c62f4b9d6e72533e036742aad9df6d4522cb4cda491fc90306e"
+    }
+  },
+  "stock_functions_source": "Measured on the owner's PW4, stock 5.15.1.1 (#1 SMP PREEMPT Fri Feb 10 03:39:26 UTC 2023), 2026-11-30: /proc/kallsyms gave pm_test_show 0x80068a24, l2c210_flush_all 0x800229b8, l2c310_disable 0x80021cec; sizes are the distance to the next text symbol, hashes are of those bytes in the device's own memory (/dev/mem, two pages per symbol). 5.18.1.1.1's hashes differ (its pm_test_show is at 0x80069564), so this profile does not accept that firmware by accident. Re-run the probe after any stock update.",
+  "entry": {
+    "handoff_init": "pw4-handoff-init",
+    "handoff_dir": "pw4-handoff",
+    "handoff_modules": [
+      "mxc_epdc_v2_fb.ko",
+      "gt9xx-ts.ko"
+    ],
+    "cmdline_android": [
+      "loglevel=1",
+      "rdinit=/pw3-testfile-init",
+      "androidboot.hardware=pw3",
+      "androidboot.init_rc=/init.pw3-main.rc"
+    ],
+    "device_names": [
+      "adb_keys",
+      "firmware",
+      "lib",
+      "pw3-preinit.conf",
+      "pw3-testdata.conf"
+    ],
+    "init_kernel_release": true,
+    "cache_audit": "stock",
+    "data_format": 41,
+    "data_bytes": 2147483648
+  },
+  "entry_why": "The PW4 PID 1 loads the v2 EPDC and Goodix touch modules under their matching kernel release. The 5.15.1.1 Android kernel sets CONFIG_PANIC_TIMEOUT=5. The device archive supplies lib/firmware/imx/epdc/epdc_ED060KC4.fw and the board firmware under firmware/.",
+  "any_firmware": true,
+  "require_stock_version": true,
+  "keep_wifi_for_first_probe": true,
+  "keep_wifi_for_first_probe_why": "The successful 5.15.1.1 probe let stock bcmdhd run its suspend callbacks before checking idle. Try that path first and switch wireless off on a retry if the module refuses.",
+  "any_firmware_why": "Check the stock boot-chain files for changes across the run. Require the exact 5.15.1.1 kernel release and build in the launcher, and verify the board and three stock function bodies in the handoff module.",
+  "stock_files": {
+    "eips": {
+      "path": "/usr/sbin/eips",
+      "bytes": 62180,
+      "sha256": "24602555fb39ad171c0cf628b7751ab2e6385292c6e8542fe8dfaf26b09b735c"
+    },
+    "original_boot": [
+      {
+        "path": "/sbin/init",
+        "bytes": 1247,
+        "sha256": "629a5b1c2d108f35d87c2ef9090f1775ab4ea6fcf62414029773f39c736590cd"
+      },
+      {
+        "path": "/etc/upstart/init.sh",
+        "bytes": 1247,
+        "sha256": "629a5b1c2d108f35d87c2ef9090f1775ab4ea6fcf62414029773f39c736590cd"
+      },
+      {
+        "path": "/sbin/init.exe",
+        "bytes": 111816,
+        "sha256": "ad68c81824ec00ade982ea9fbe088405c9337aa148219a69c1b034fd487106ef"
+      }
+    ]
+  },
+  "stock_files_why": "The 5.18.1.1.1 eips/init pins are kept only as a template; with any_firmware the launcher checks that eips is a regular file and that the boot chain does not change during the run, not their hashes (boot/launcher/helper.c, PW_ANY_FIRMWARE).",
+  "entry_data_why": "data_format and data_bytes: the PW4's own data image, 2 GiB (device/amazon/pw4/BoardConfig.mk, the owner's decision of 2026-11-26), numbered apart from the PW3's format 1 -- 41, the PW4's first -- so that a manifest says which model's data it means. Format numbers only meet within one model (a Kindle of another model stops at E101 before its data is looked at); the number is distinct anyway, because it costs nothing, and a payload built with the other model's is then refused by build_launcher.py rather than installed"
+}

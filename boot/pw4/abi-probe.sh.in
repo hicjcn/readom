@@ -1,0 +1,163 @@
+#!/bin/sh
+# Name: Readom PW4 @TEST_NAME@ Test
+# Author: Readom
+# SPDX-License-Identifier: GPL-2.0-only
+
+umask 077
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH LC_ALL=C
+B=/bin/busybox
+module=readom_pw4_probe
+stock_version='#1 SMP PREEMPT Fri Feb 10 03:39:26 UTC 2023'
+
+if [ ! -x "$B" ] || [ ! -d /mnt/us/documents ]; then
+    exit 1
+fi
+
+report_dir=/mnt/us/readom-pw4-@TEST_KIND@-test
+"$B" mkdir -p "$report_dir" || exit 1
+# Keep the working report off the user volume: the file-log test freezes that
+# volume read-only around the jump, and every "say" after the freeze would
+# otherwise fail with EROFS. The pre-jump report is published to report_dir
+# before the freeze; cleanup moves the finished report back after thaw.
+report=$("$B" mktemp /tmp/readom-pw4-report.XXXXXX) || exit 1
+work=
+loaded=0
+saved_mode=
+pm_test=/sys/power/pm_test
+core_device=/dev/readom-pw4-core-test
+
+unload_probe() {
+    "$work/module-loader" unload >> "$report" 2>&1
+}
+
+read_test_mode() {
+    "$B" awk '{ for (i=1; i<=NF; ++i) if ($i ~ /^\[[a-z]+\]$/) { print substr($i, 2, length($i)-2); exit } }' "$pm_test"
+}
+
+restore_test_mode() {
+    [ -n "$saved_mode" ] || return 0
+    printf '%s\n' "$saved_mode" > "$pm_test" && [ "$(read_test_mode)" = "$saved_mode" ] || return 1
+    saved_mode=
+}
+
+cleanup() {
+    if [ "${runtime_volume_readonly:-0}" = 1 ]; then
+        restore_runtime_volume || true
+    fi
+    restore_test_mode || printf '%s\n' 'pm_test_restore_failed=1' >> "$report"
+    if [ "$loaded" -eq 1 ]; then
+        unload_probe || true
+    fi
+    if [ -n "$work" ]; then
+        "$B" rm -f "$work/$module.ko" "$work/module-loader"
+        "$B" rmdir "$work"
+    fi
+    # Cross-device mv from /tmp tries to preserve ownership, which vfat
+    # refuses (EPERM). Copy the bytes instead and drop the temporary file.
+    "$B" cat "$report" > "$report_dir/report.txt" || true
+    "$B" rm -f "$report"
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+say() { printf '%s\n' "$1" >> "$report"; }
+fail() { say "result=$1"; exit 1; }
+
+say 'schema=readom-pw4-@TEST_KIND@-test-v1'
+if [ "$("$B" uname -r)" != '4.1.15-lab126' ] || [ "$("$B" uname -v)" != "$stock_version" ] ||
+   ! "$B" grep -qx 'System Software Version: 005-juno_150101_moonshine_rex-392498' /etc/version.txt; then
+    fail wrong_firmware
+fi
+
+tree=/sys/firmware/devicetree/base
+if [ ! -d "$tree" ]; then tree=/proc/device-tree; fi
+if ! "$B" tr '\000' '\n' < "$tree/compatible" | "$B" grep -qx 'amzn,imx6sll-rex' ||
+   [ -d "$tree/mwan" ]; then
+    fail wrong_board
+fi
+[ "$("$B" id -u)" = 0 ] || fail root_required
+[ ! -d "/sys/module/$module" ] || fail probe_already_loaded
+work=$("$B" mktemp -d /tmp/readom-pw4.XXXXXX) || fail no_temp_dir
+
+"$B" base64 -d > "$work/$module.ko" <<'READOM_MODULE' || fail payload_decode_failed
+@MODULE_BASE64@
+READOM_MODULE
+printf '%s  %s\n' '@MODULE_SHA256@' "$work/$module.ko" | "$B" sha256sum -c - >/dev/null || fail payload_hash_mismatch
+
+"$B" base64 -d > "$work/module-loader" <<'READOM_LOADER' || fail loader_decode_failed
+@LOADER_BASE64@
+READOM_LOADER
+printf '%s  %s\n' '@LOADER_SHA256@' "$work/module-loader" | "$B" sha256sum -c - >/dev/null || fail loader_hash_mismatch
+"$B" chmod 700 "$work/module-loader" || fail loader_permissions_failed
+
+"$work/module-loader" load "$work/$module.ko" >> "$report" 2>&1
+status=$?
+if [ "$status" -ne 0 ]; then
+    say "load_status=$status"
+    "$B" dmesg | "$B" grep -F "$module:" | "$B" tail -n 10 >> "$report"
+    fail module_rejected
+fi
+loaded=1
+ready=1
+for field in online_cpus possible_cpus ttbcr ttbr_flags sctlr prrr nmrr dacr pgd_sampled identity_ranges; do
+    value=$("$B" cat "/sys/module/$module/parameters/$field") || fail module_report_missing
+    case "$value" in ''|*[!0-9]*) fail module_report_invalid ;; esac
+    say "$field=$value"
+    case "$field" in
+        online_cpus|possible_cpus|pgd_sampled) [ "$value" = 1 ] || ready=0 ;;
+        identity_ranges) [ "$value" = 7 ] || ready=0 ;;
+    esac
+done
+[ "$ready" -eq 1 ] || fail handoff_preflight_unresolved
+@PANEL_PREFLIGHT@
+@RAM_STAGE@
+[ -c "$core_device" ] || fail core_device_missing
+old_mode=$(read_test_mode) || fail pm_test_unavailable
+case "$old_mode" in none|core|processors|platform|devices|freezer) ;; *) fail pm_test_unavailable ;; esac
+saved_mode=$old_mode
+say "pm_test_previous=$saved_mode"
+printf '%s\n' core > "$pm_test" || fail pm_test_set_failed
+[ "$(read_test_mode)" = core ] || fail pm_test_set_failed
+@CORE_REQUEST@
+restore_test_mode || fail pm_test_restore_failed
+say 'pm_test_restored=1'
+
+for field in core_calls core_irqs_disabled core_online_cpus core_ttbcr core_ttbr_flags core_sctlr core_prrr core_nmrr core_dacr core_pgd_sampled core_identity_ranges; do
+    value=$("$B" cat "/sys/module/$module/parameters/$field") || fail module_report_missing
+    case "$value" in ''|*[!0-9]*) fail module_report_invalid ;; esac
+    say "$field=$value"
+    case "$field" in
+        core_calls|core_online_cpus|core_pgd_sampled) [ "$value" = 1 ] || ready=0 ;;
+        core_irqs_disabled) [ "$value" -ne 0 ] || ready=0 ;;
+        core_identity_ranges) [ "$value" = 7 ] || ready=0 ;;
+    esac
+done
+suspend_result=$("$B" cat "/sys/module/$module/parameters/suspend_result") || fail module_report_missing
+case "${suspend_result#-}" in ''|*[!0-9]*) fail module_report_invalid ;; esac
+say "suspend_result=$suspend_result"
+[ "$suspend_result" = -125 ] || ready=0
+
+for field in hardware_sampled ccgr_usable dcp_state dcp_control dcp_activity dcp_channels dcp_semaphores dcp_context csi_state csi_cr3 csi_cr18 lcdif_state lcdif_control l2_id l2_control outer_ops outer_known_ops cache_profile handoff_devices_quiet handoff_cache_ready; do
+    value=$("$B" cat "/sys/module/$module/parameters/$field") || fail module_report_missing
+    case "$value" in ''|*[!0-9]*) fail module_report_invalid ;; esac
+    say "$field=$value"
+    if [ "$field" = hardware_sampled ] && [ "$value" != 1 ]; then ready=0; fi
+done
+for field in ccgr usb_state usb_mode usb_command usb_status usb_otg_status usb_pending usb_prime usb_flush usb_ep_status usdhc_state usdhc_present; do
+    value=$("$B" cat "/sys/module/$module/parameters/$field") || fail module_report_missing
+    case "$value" in ''|*[!0-9,]*) fail module_report_invalid ;; esac
+    say "$field=$value"
+done
+@BOOT_REPORT@
+@REHEARSAL_REPORT@
+
+unload_probe
+status=$?
+if [ "$status" -ne 0 ]; then
+    say "unload_status=$status"
+    fail module_unload_failed
+fi
+loaded=0
+[ "$ready" -eq 1 ] || fail controller_test_unresolved
+say 'result=@TEST_RESULT@'

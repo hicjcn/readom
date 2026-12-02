@@ -283,6 +283,32 @@ static void test_archive(void) {
 /* What the device makes passes what the handoff module checks: the tags and
  * command line it allows, and the physical plan, with the values of
  * profiles/pw3-5.16.2.1.1.json and RAM as the stock kernel reports it. */
+static void test_pw4_storage(void) {
+    struct dd_profile profile = dd_pw3_5_16_2_1_1;
+    profile.user_disk = "mmcblk1";
+    profile.user_partition = "mmcblk1p10";
+    const struct dd_build build = {CMDLINE, "schema=1\nadb_key_sha256=none\n", NULL, 0};
+    struct dd_why why = {{0}, 0};
+    struct dd_buf archive = {0};
+    struct entry entries[32];
+
+    puts_("/sys/block/loop0/loop/backing_file", "/dev/mmcblk1p10\n");
+    puts_("/sys/class/block/mmcblk1/size", "14942208\n");
+    puts_("/sys/class/block/mmcblk1p8/size", "1048576\n");
+    puts_("/sys/class/block/mmcblk1p8/start", "606208\n");
+    puts_("/sys/class/block/mmcblk1p10/size", "12763069\n");
+    puts_("/sys/class/block/mmcblk1p10/start", "2179072\n");
+
+    CHECK(dd_archive(root, &profile, &build, &archive, &why) == 0);
+    unsigned count = parse(&archive, entries, 32);
+    const struct entry *conf = find(entries, count, "pw3-preinit.conf");
+    static const char expected[] = "schema=1\nadb_key_sha256=none\nfat_offset=8192\nfat_sizelimit=0\n"
+        "block=mmcblk1:14942208:-\nblock=mmcblk1p10:12763069:2179072\nblock=mmcblk1p8:1048576:606208\n";
+    CHECK(conf && conf->size == sizeof(expected) - 1 && !memcmp(conf->data, expected, conf->size));
+    CHECK(dd_archive(root, &dd_pw3_5_16_2_1_1, &build, &archive, &why) == -1 && archive.size == 0);
+    dd_free(&archive);
+}
+
 static void test_module_rules(void) {
     puts_("/proc/iomem", "80000000-9fffffff : System RAM\n  80008000-80500000 : Kernel text\n");
     struct dd_buf b = {0};
@@ -332,6 +358,7 @@ int main(void) {
     test_atags();
     test_envelope_and_gzip();
     test_archive();
+    test_pw4_storage();
     test_module_rules();
     char command[600];
     snprintf(command, sizeof(command), "rm -rf '%s'", root);

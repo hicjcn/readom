@@ -21,6 +21,10 @@
 #include <unistd.h>
 #include "binder.h"
 
+#ifndef BINDER_SG_TEST_RELEASE
+#define BINDER_SG_TEST_RELEASE "-pw3-core-smoke"
+#endif
+
 #define MAP_BYTES (1024u * 1024u)
 #define HELLO_CODE 1u
 #define PAYLOAD_CODE 2u
@@ -218,7 +222,7 @@ static void server(int ready_fd, int done_fd)
 static int isolated_environment(void)
 {
     struct utsname u; char cpu[8192];
-    if(geteuid()!=0 || getppid()!=1 || uname(&u) || !strstr(u.release,"-pw3-core-smoke") || strncmp(u.machine,"arm",3))return 0;
+    if(geteuid()!=0 || getppid()!=1 || uname(&u) || !strstr(u.release,BINDER_SG_TEST_RELEASE) || strncmp(u.machine,"arm",3))return 0;
     int fd=open("/proc/cpuinfo",O_RDONLY|O_CLOEXEC); if(fd<0)return 0;
     ssize_t n=read(fd,cpu,sizeof(cpu)-1); close(fd); if(n<=0)return 0;
     cpu[n]=0; return strstr(cpu,"ARM-Versatile Express")!=NULL;
@@ -227,7 +231,8 @@ int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IONBF,0); setvbuf(stderr,NULL,_IONBF,0);
     if(argc!=2 || strcmp(argv[1],"--run-isolated") || !isolated_environment()) {
-        fputs("binder-sg-smoke REFUSED: requires PID1 child in disposable ARM VExpress -pw3-core-smoke initramfs and --run-isolated\n",stderr); return 77;
+        fputs("binder-sg-smoke REFUSED: requires PID1 child in disposable ARM VExpress "
+              BINDER_SG_TEST_RELEASE " initramfs and --run-isolated\n",stderr); return 77;
     }
     signal(SIGALRM,timed_out); alarm(20);
     int ready[2],done[2]; REQUIRE(pipe(ready)==0 && pipe(done)==0,"coordination pipes");

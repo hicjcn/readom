@@ -1,0 +1,12 @@
+rehearsal_failure=
+for field in ram_list_pages ram_copy_plan_verified ram_private_table_verified ram_snapshot_ready ram_table_checks ram_control_mapping before_core_usb0_sampled before_core_usb0_command before_core_usb0_ep_status before_core_usb0_otg_status; do
+    value=$("$B" cat "/sys/module/$module/parameters/$field") || fail module_report_missing
+    case "$value" in ''|*[!0-9]*) fail module_report_invalid ;; esac
+    say "$field=$value"
+    case "$field" in
+        ram_list_pages) [ "$value" -gt 0 ] || rehearsal_failure=ram_copy_list_missing ;;
+        ram_copy_plan_verified) [ "$value" = 1 ] || [ -n "$rehearsal_failure" ] || rehearsal_failure=ram_copy_plan_unresolved ;;
+        ram_private_table_verified) [ "$value" = 1 ] || [ -n "$rehearsal_failure" ] || rehearsal_failure=ram_private_table_unresolved ;;
+    esac
+done
+[ -z "$rehearsal_failure" ] || fail "$rehearsal_failure"

@@ -1,7 +1,8 @@
 #!/bin/sh
-# Name: PW3 Hardware Probe
-# Author: PW3 local port project
-# Collect hardware metadata only. Writes only /mnt/us/pw3-port-probe/.
+# Name: Readom Hardware Probe
+# Author: Readom
+# Collect hardware metadata from the stock Kindle OS. Writes only to the
+# existing report location /mnt/us/pw3-port-probe/.
 
 set -eu
 if [ ! -d /mnt/us/documents ] || [ ! -r /proc/version ]; then
@@ -20,18 +21,41 @@ read_value() {
     value_path=$1
     if [ -r "$value_path" ] && [ ! -d "$value_path" ]; then
         printf '%s: ' "$value_path"
-        cat "$value_path" 2>/dev/null || true
+        tr -d '\000' < "$value_path" 2>/dev/null || true
         printf '\n'
     fi
 }
 
+device_tree=/sys/firmware/devicetree/base
+if [ ! -d "$device_tree" ]; then device_tree=/proc/device-tree; fi
+
 {
-    printf 'PW3 hardware metadata probe v1\n'
+    printf 'Readom hardware metadata probe v3\n'
     date -u 2>/dev/null || true
     uname -srm
     printf '\n[kernel]\n'
     cat /proc/version
     if [ -r /etc/prettyversion.txt ]; then cat /etc/prettyversion.txt; fi
+    if [ -r /etc/version.txt ]; then head -n 1 /etc/version.txt; fi
+    read_value /proc/sys/kernel/modules_disabled
+    printf '\n[device_tree]\n'
+    for property in model compatible platform_name; do
+        [ -r "$device_tree/$property" ] || continue
+        printf '%s:\n' "$property"
+        tr '\000' '\n' < "$device_tree/$property"
+    done
+    if [ -r "$device_tree/compatible" ] && tr '\000' '\n' < "$device_tree/compatible" | grep -qx 'amzn,imx6sll-rex'; then
+        if [ -d "$device_tree/mwan" ]; then
+            printf 'moonshine_cellular_node=present\n'
+        else
+            printf 'moonshine_cellular_node=absent\n'
+        fi
+    fi
+    for property in memory/reg chosen/linux,initrd-start chosen/linux,initrd-end; do
+        [ -r "$device_tree/$property" ] || continue
+        printf '%s (hex bytes):\n' "$property"
+        od -An -tx1 "$device_tree/$property"
+    done
     printf '\n[cpu_without_serial]\n'
     grep -E '^(Processor|model name|CPU architecture|CPU part|CPU revision|Hardware|Revision|Features)[[:space:]]*:' /proc/cpuinfo || true
     printf '\n[memory]\n'
@@ -46,12 +70,22 @@ read_value() {
     read_value /proc/bootmode
     printf '\n[block_layout]\n'
     cat /proc/partitions
-    for block in /sys/class/block/mmcblk0 /sys/class/block/mmcblk0p* /sys/class/block/mmcblk0boot*; do
+    for block in /sys/class/block/mmcblk[0-9]*; do
         [ -d "$block" ] || continue
         for field in size start ro force_ro; do read_value "$block/$field"; done
     done
     printf '\n[mmc_mounts]\n'
-    awk '$1 ~ /^\/dev\/mmcblk0/ {print $1, $2, $3}' /proc/mounts
+    awk '$1 ~ /^\/dev\/mmcblk[0-9]/ || $2 == "/mnt/us" || $2 == "/mnt/base-us" {print $1, $2, $3}' /proc/mounts
+    loop=/sys/class/block/loop0/loop
+    if [ -r "$loop/backing_file" ]; then
+        backing=$(cat "$loop/backing_file")
+        case "$backing" in
+            /dev/mmcblk[0-9]*) printf '%s/backing_file: %s\n' "$loop" "$backing" ;;
+        esac
+        read_value "$loop/offset"
+        read_value "$loop/sizelimit"
+    fi
+    df -k /mnt/us 2>/dev/null || true
     printf '\n[framebuffer]\n'
     for field in name virtual_size bits_per_pixel rotate modes state; do
         read_value "/sys/class/graphics/fb0/$field"
@@ -99,5 +133,5 @@ read_value() {
     printf '\n[probe_complete]\n'
 } > "$REPORT_DIR/report.txt.tmp"
 mv "$REPORT_DIR/report.txt.tmp" "$REPORT_DIR/report.txt"
-printf 'v1 complete\n' > "$REPORT_DIR/complete.txt"
+printf 'v3 complete\n' > "$REPORT_DIR/complete.txt"
 echo 'Hardware report saved. Return to the library and reconnect USB.'

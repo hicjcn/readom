@@ -1,0 +1,12 @@
+--- a/arch/arm/mach-imx/Makefile
++++ b/arch/arm/mach-imx/Makefile
+@@ -140,7 +140,9 @@
+ 
+ obj-$(CONFIG_SOC_LS1021A) += mach-ls1021a.o
+ obj-$(CONFIG_FALCON_WRAPPER) += falcon_storage_plat.o
++ifeq ($(CONFIG_MMC_SDHCI_ESDHC_IMX),y)
+ obj-$(CONFIG_LAB126) += wifi-bcm4343.o
++endif
+ obj-$(CONFIG_MX6_RAMOOPS) += mx6_ramoops.o
+ obj-y += devices/
+ obj-$(CONFIG_HIBERNATION_IMX6SLL) += hibernate-imx6sll.o

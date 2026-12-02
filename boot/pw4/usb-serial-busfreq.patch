@@ -1,0 +1,10 @@
+--- a/drivers/usb/gadget/udc/udc-core.c
++++ b/drivers/usb/gadget/udc/udc-core.c
+@@ -24,6 +24,7 @@
+ #include <linux/err.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/workqueue.h>
++#include <linux/busfreq-imx.h>
+ 
+ #include <linux/usb/ch9.h>
+ #include <linux/usb/gadget.h>

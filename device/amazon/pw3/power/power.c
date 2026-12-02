@@ -10,6 +10,12 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#ifdef PREINIT_BOARD_PW4
+#define PW3_FL_BLANK "/sys/class/backlight/bl/bl_power"
+#else
+#define PW3_FL_BLANK "/sys/class/backlight/max77696-bl/bl_power"
+#endif
+
 static int composer_owns_epdc(void) {
     char name[PROPERTY_VALUE_MAX];
     property_get("ro.hardware.hwcomposer", name, "");
@@ -19,7 +25,7 @@ static int composer_owns_epdc(void) {
 static void interactive(struct power_module *module, int on) {
     (void)module;
     /* Android-only backlight blanking patch preserves requested brightness. */
-    int fd = open("/sys/class/backlight/max77696-bl/bl_power", O_WRONLY|O_CLOEXEC);
+    int fd = open(PW3_FL_BLANK, O_WRONLY|O_CLOEXEC);
     if (fd < 0) ALOGE("Cannot open frontlight blanking: %d", errno);
     else {
         const char* value = on ? "0\n" : "4\n";
@@ -28,6 +34,21 @@ static void interactive(struct power_module *module, int on) {
         if (written != 2) ALOGE("Frontlight blanking failed: %d", written < 0 ? errno : EIO);
         close(fd);
     }
+#ifdef PREINIT_BOARD_PW4
+    /* The Goodix touch panel keeps scanning with the screen off, and every
+     * touch is an input wakeup that aborts the next suspend. Stock locks it
+     * (the chip sleeps, its interrupt is ignored) through /proc/touch. */
+    fd = open("/proc/touch", O_WRONLY|O_CLOEXEC);
+    if (fd < 0) ALOGE("Cannot open touch lock: %d", errno);
+    else {
+        const char* lock = on ? "unlock" : "lock";
+        const size_t len = strlen(lock);
+        ssize_t written;
+        do { written = write(fd, lock, len); } while (written < 0 && errno == EINTR);
+        if (written != (ssize_t)len) ALOGE("Touch lock failed: %d", written < 0 ? errno : EIO);
+        close(fd);
+    }
+#endif
     /* With HWC enabled, its serialized blank/post path owns EPDC power.
      * setInteractive is not the display's power state and may arrive before
      * or after HWC's callback. Keep legacy framebuffer control without HWC. */

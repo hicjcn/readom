@@ -1,0 +1,16 @@
+capacity=$("$B" cat /sys/class/power_supply/bd71827_bat/capacity) || fail battery_capacity_unavailable
+case "$capacity" in ''|*[!0-9]*) fail battery_capacity_invalid ;; esac
+[ "$capacity" -ge 60 ] && [ "$capacity" -le 100 ] || fail battery_capacity_low
+
+vcom=$("$B" tr -d '\000\n' < /proc/idme/vcom) || fail panel_vcom_unavailable
+hwid=$("$B" tr -d '\000\n' < /proc/idme/hwid) || fail panel_hwid_unavailable
+case "$vcom" in -[1-9]*) ;; *) fail panel_calibration_invalid ;; esac
+case "${vcom#-}:$hwid" in *[!0-9:]*|*:|*:*:*) fail panel_calibration_invalid ;; esac
+[ "$vcom" -ge -5002000 ] && [ "$vcom" -le -625000 ] &&
+    [ "$hwid" -ge 1 ] && [ "$hwid" -le 255 ] || fail panel_calibration_invalid
+
+digest=$("$B" head -c 4194305 /proc/eink/waveform/data | "$B" sha256sum) || fail panel_waveform_unavailable
+[ "${digest%% *}" = '@WAVEFORM_SHA@' ] || fail panel_waveform_changed
+printf '%s\n' "$vcom" > "/sys/module/$module/parameters/panel_vcom_uv" &&
+    printf '%s\n' "$hwid" > "/sys/module/$module/parameters/panel_hwid" || fail panel_calibration_rejected
+say 'panel_calibration_sampled=1'

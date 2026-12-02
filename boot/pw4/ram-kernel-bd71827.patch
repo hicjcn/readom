@@ -1,0 +1,35 @@
+--- a/drivers/mfd/bd71827.c
++++ b/drivers/mfd/bd71827.c
+@@ -168,6 +168,23 @@
+ 
+ 	/* read and clear INT_STAT before requesting irq */
++#if IS_ENABLED(CONFIG_BD71827_POWER)
+ 	ret = bd71827_get_events_recorder(bd71827);
++#else
++	{
++		unsigned int reg, step;
++		int status;
++
++		for (step = 0; step <= BD71827_REG_INT_STAT_12 - BD71827_REG_INT_STAT + 1; ++step) {
++			reg = BD71827_REG_INT_STAT + step;
++			if (reg > BD71827_REG_INT_STAT_12)
++				reg = BD71827_REG_INT_STAT_13;
++			status = bd71827_reg_read(bd71827, reg);
++			ret = status < 0 ? status : bd71827_reg_write(bd71827, reg, status);
++			if (ret)
++				break;
++		}
++	}
++#endif
+ 	if (unlikely(ret)) {
+ 		dev_err(bd71827->dev, "failed to clear INT_STAT [%d]\n", ret);
+ 		return ret;
+@@ -539,6 +556,8 @@
+ //static SIMPLE_DEV_PM_OPS(bd71827_i2c_pm_ops, bd71827_i2c_suspend, bd71827_i2c_resume);
+ static struct dev_pm_ops bd71827_i2c_pm_ops = {
++#ifdef CONFIG_PM_SLEEP
+         .suspend_late = bd71827_i2c_suspend_late,
+         .resume_early = bd71827_i2c_resume_early,
++#endif
+ };
+ static const struct i2c_device_id bd71827_i2c_id[] = {

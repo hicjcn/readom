@@ -31,7 +31,10 @@ SUITE = ROOT / 'tools/run-tests.py'
 # tests/ directory are not: they are listed in ELSEWHERE if they look like one.
 PATTERNS = ('test_*.py', '*_test.py', 'test_*.c', 'test_*.cpp', '*_test.c', '*_test.cpp',
             'test-*.c', 'test-*.cpp')
-SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__'}
+# kindle_android_readom-kpw4 is the 5.18.1.1.1 reference snapshot kept beside
+# this tree for the 5.15.1.1 port; it is not part of this repository and has
+# its own suite, so the walk does not descend into it.
+SKIP_DIRS = {'.git', 'out', 'work', 'private', '__pycache__', 'kindle_android_readom-kpw4'}
 
 # Run by something other than the suite, and by what. A fixture that is
 # compiled *into* another test's run belongs here, not in the suite: running it
@@ -49,6 +52,9 @@ ELSEWHERE = {
     'boot/handoff/tests/test-init.c':
         'PID 1 of the QEMU fixture; built and booted by boot/handoff/tests/run_qemu.py '
         'and run_client_test.py, which the suite runs as handoff-in-qemu and handoff-client.',
+    'boot/handoff/tests/test-init-pw4.c':
+        'PID 1 of both kernels of the PW4 QEMU fixture; built and booted by '
+        'boot/handoff/tests/run_qemu_pw4.py, which the suite lists as pw4-handoff-in-qemu.',
     'boot/handoff/tests/test-engine-guard.c':
         'a payload for the QEMU fixture; built by boot/handoff/tests/run_qemu.py.',
     'boot/handoff/tests/test-identity-attrs.c':

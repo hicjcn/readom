@@ -1,0 +1,135 @@
+--- a/drivers/power/max14656_charger_detector.c
++++ b/drivers/power/max14656_charger_detector.c
+@@ -55,6 +55,11 @@
+ #define INT_EN_REG_MASK			BIT(4)
+ #define CHG_TYPE_INT_MASK		BIT(0)
+ #define STATUS1_OVP_MASK		BIT(5)
++/* The RAM diagnostic leaves the BD71827 charger driver disabled. */
++#if defined(CONFIG_USB_REX) && !IS_ENABLED(CONFIG_BD71827_POWER)
++#define READOM_USB_SESSION_POLL
++#endif
++
+ #define STATUS1_VB_VALID_MASK	BIT(4)
+ #define STATUS1_CHG_TYPE_MASK	0x0f
+ #define INT1_DCD_TIMEOUT_MASK	BIT(7)
+@@ -144,6 +149,7 @@
+ };
+ 
+ 
++#ifndef READOM_USB_SESSION_POLL
+ struct max14656_chg_type_props {
+ 	enum power_supply_type type;
+ 	int current_limit;
+@@ -167,8 +173,14 @@
+ 	/* According to test result, Apple RFU charger supports 2A charging current */
+ 	{ POWER_SUPPLY_TYPE_USB_DCP, 2000 },
+ };
++#endif
+ 
+ struct max14656_chip {
++#ifdef READOM_USB_SESSION_POLL
++	bool session_known;
++	bool data_session;
++	bool stop_poll;
++#endif
+ 	struct i2c_client				*client;
+ 	const struct attribute_group	*attrs_group;
+ 
+@@ -293,6 +305,45 @@
+ EXPORT_SYMBOL(usb_gadget_chg_det_sync);
+ #endif /* CONFIG_USB_REX */
+ 
++#ifdef READOM_USB_SESSION_POLL
++/* The stock BD71827 IRQ normally schedules detection. Until the test is
++ * restarted, poll the same status register and only act on data ports. */
++static void max14656_detect_worker(struct work_struct *work)
++{
++	struct max14656_chip *chip =
++		container_of(work, struct max14656_chip, detect_work.work);
++	u8 status;
++	int type;
++	bool data_session;
++
++	if (READ_ONCE(chip->stop_poll))
++		return;
++	if (max14656_read_reg(chip->client, MAX14656_STATUS_1, &status) ||
++	    ci_hdrc_get_phy_vcc(0) < 0)
++		goto poll_again;
++
++	type = status & STATUS1_CHG_TYPE_MASK;
++	data_session = (status & STATUS1_VB_VALID_MASK) &&
++		(type == MAX14656_SDP_CHARGER || type == MAX14656_CDP_CHARGER);
++	if (!chip->session_known || chip->data_session != data_session) {
++		if (data_session) {
++			ci_hdrc_set_phy_vcc(0, true, false);
++			usbotg_force_bsession(true);
++			set_bit(ONLINE, &chip->bitflags);
++		} else {
++			usbotg_force_bsession(false);
++			ci_hdrc_set_phy_vcc(0, false, false);
++			clear_bit(ONLINE, &chip->bitflags);
++		}
++		chip->data_session = data_session;
++		chip->session_known = true;
++	}
++
++poll_again:
++	if (!READ_ONCE(chip->stop_poll))
++		schedule_delayed_work(&chip->detect_work, msecs_to_jiffies(1000));
++}
++#else
+ static void max14656_detect_worker(struct work_struct *work)
+ {
+ 	struct max14656_chip *chip =
+@@ -368,6 +419,7 @@
+     mutex_unlock(&chip->work_lock);
+     return ret;
+ }
++#endif
+ 
+ static int max14656_hw_init(struct max14656_chip *chip)
+ {
+@@ -580,6 +632,9 @@
+ #ifdef CONFIG_USB_REX
+ 	g_chip = chip;
+ #endif /* CONFIG_USB_REX */
++#ifdef READOM_USB_SESSION_POLL
++	schedule_delayed_work(&chip->detect_work, msecs_to_jiffies(1000));
++#endif
+ 	return 0;
+ 
+ err_free_chip:
+@@ -637,6 +692,23 @@
+ 	{}
+ };
+ MODULE_DEVICE_TABLE(of, max14656_match_table);
++
++#ifdef READOM_USB_SESSION_POLL
++static int max14656_remove(struct i2c_client *client)
++{
++	struct max14656_chip *chip = i2c_get_clientdata(client);
++
++	WRITE_ONCE(chip->stop_poll, true);
++	sysfs_remove_group(chip->kobj, chip->attrs_group);
++	cancel_delayed_work_sync(&chip->detect_work);
++	g_chip = NULL;
++	if (chip->session_known && chip->data_session) {
++		usbotg_force_bsession(false);
++		ci_hdrc_set_phy_vcc(0, false, false);
++	}
++	return 0;
++}
++#endif
+ 
+ static struct i2c_driver max14656_i2c_driver = {
+ 	.driver = {
+@@ -645,6 +717,9 @@
+ 		.pm	= MAX14656_PM_OPS,
+ 	},
+ 	.probe		= max14656_probe,
++#ifdef READOM_USB_SESSION_POLL
++	.remove		= max14656_remove,
++#endif
+ 	.id_table	= max14656_id,
+ };
+ module_i2c_driver(max14656_i2c_driver);

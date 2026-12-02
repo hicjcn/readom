@@ -1,0 +1,54 @@
+#!/bin/sh
+# Name: Readom PW4 RAM Start Test
+# Author: Readom
+# SPDX-License-Identifier: GPL-2.0-only
+
+umask 077
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH LC_ALL=C
+B=/bin/busybox
+log_root=/mnt/us/readom-pw4-ram-boot-sequence
+lock_dir=/tmp/readom-pw4-boot.lock
+latest=
+
+finish_run() {
+    printf 'stock_returned=1\nlast_attempt=%s\nworker_status=%s\n' "$attempt" "$status" > "$run_dir/.returned.tmp" &&
+        "$B" mv "$run_dir/.returned.tmp" "$run_dir/returned.txt" && "$B" sync || exit 1
+    exit "$status"
+}
+
+[ -x "$B" ] && [ -d /mnt/us/documents ] && [ "$("$B" id -u)" = 0 ] || exit 1
+"$B" mkdir "$lock_dir" || exit 1
+cleanup() {
+    [ -z "$latest" ] || "$B" rm -f "$latest"
+    "$B" rm -f "$lock_dir/attempt.sh"
+    "$B" rmdir "$lock_dir"
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+"$B" cat > "$lock_dir/attempt.sh" <<'READOM_BOOT_WORKER' || exit 1
+@WORKER@
+READOM_BOOT_WORKER
+
+"$B" mkdir -p "$log_root" || exit 1
+run_dir=$("$B" mktemp -d "$log_root/run.XXXXXX") || exit 1
+latest=$("$B" mktemp "$log_root/.latest.XXXXXX") || exit 1
+printf '%s\n' "${run_dir##*/}" > "$latest" || exit 1
+"$B" mv "$latest" "$log_root/latest-run.txt" || exit 1
+latest=
+
+for attempt in 1 2 3; do
+    attempt_dir="$run_dir/attempt-$attempt"
+    READOM_BOOT_REPORT="$attempt_dir" READOM_BOOT_TOKEN="${run_dir##*/}-$attempt" /bin/sh "$lock_dir/attempt.sh"
+    status=$?
+    report="$attempt_dir/report.txt"
+    [ "$attempt" -lt 3 ] || finish_run
+    # Start from a clean module after ordinary stock resume and only retry
+    # transient observations. CPU-mode and cache-disable failures stop here.
+    [ "$status" -eq 0 ] && "$B" grep -qx 'result=ram_boot_returned' "$report" &&
+        "$B" grep -qx 'pm_test_restored=1' "$report" &&
+        "$B" grep -Eqx 'ram_boot_refusal=[135]' "$report" || finish_run
+    "$B" sync || exit 1
+    "$B" sleep 8
+done

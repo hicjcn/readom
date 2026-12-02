@@ -1,0 +1,33 @@
+# PW4: installed as /vendor/etc/init/init.pw3.hardware.rc (pw4.mk).
+# Touch (gt9xx-ts) and the display driver are loaded by the handoff's first
+# process (boot/handoff-init/pw4-handoff-init.c); cfg80211 is built in.
+on post-fs-data
+    chown system system /sys/class/backlight/bl/brightness
+    chmod 0660 /sys/class/backlight/bl/brightness
+    chown system system /sys/class/backlight/bl/bl_power
+    chmod 0660 /sys/class/backlight/bl/bl_power
+    # The charge light: amber while charging, green once full. The stock system
+    # drives it from powerd; the kernel's own triggers do the same here.
+    write /sys/class/leds/amber/trigger bd71827_bat-charging
+    write /sys/class/leds/green/trigger bd71827_bat-full
+
+# Wi-Fi: BCM43430 on SDIO (mmc0), as the stock system loads it
+# (/etc/sysconfig/platform_variables, wifim_START_CMD_wifi). The firmware and
+# its NVRAM are the device's own, put under /firmware/bcmdhd by the device
+# side; the driver downloads them while insmod runs (dhd_download_fw_on_driverload).
+on property:vendor.pw3.wifi.modules=load
+    insmod /vendor/lib/modules/bcmdhd.ko iface_name=wlan0 firmware_path=/firmware/bcmdhd/fw_bcmdhd_sr.bin nvram_path=/firmware/bcmdhd/nvram_wfo.txt
+
+on property:vendor.pw3.wifi.modules=unload
+    rmmod bcmdhd
+
+# Once booted. The eMMC queue runs deadline, not cfq: there is no seek to
+# plan for on flash, and cfq's idling holds page-fault reads back behind
+# writes. extra_free_kbytes: ActivityManager asks for about 18 MB of extra
+# free memory from the screen size (1072x1448); with 512 MB and an
+# application that needs 300 MB that kept 21 MB empty while code pages were
+# evicted and read back (58000 major faults in 8 minutes, Jump 54). 4 MB
+# leaves kswapd its margin. Neither value has been measured on its own yet.
+on property:sys.boot_completed=1
+    write /sys/block/mmcblk1/queue/scheduler deadline
+    write /proc/sys/vm/extra_free_kbytes 4096

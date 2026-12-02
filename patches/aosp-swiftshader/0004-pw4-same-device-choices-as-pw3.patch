@@ -1,0 +1,10 @@
+# Apply the existing PW3 setting to PW4 as well.
+diff --git a/src/Android.mk b/src/Android.mk
+--- a/src/Android.mk
++++ b/src/Android.mk
+@@ -146,4 +146,4 @@
+ # PW3 software-rendering workers must not inherit SurfaceFlinger realtime scheduling.
+-ifeq ($(TARGET_DEVICE),pw3)
++ifneq ($(filter pw3 pw4,$(TARGET_DEVICE)),)
+ COMMON_CFLAGS += -DPW3_SOFTWARE_RENDERER_CFS=1
+ endif

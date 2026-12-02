@@ -52,4 +52,10 @@ void kindle_hold_screen(volatile sig_atomic_t *stop);
  * does nothing once taken, and asks again while a finger is down. */
 void kindle_take_touch(void);
 
+#if CHECK_PROFILE == 3
+/* Read or set the stock Wi-Fi switch, returning -1 if the stock tool fails. */
+int kindle_wireless(int *on);
+int kindle_set_wireless(int on);
+#endif
+
 #endif

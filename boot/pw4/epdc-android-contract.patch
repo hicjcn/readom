@@ -1,0 +1,313 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -42,6 +42,8 @@
+ #include <linux/uaccess.h>
+ #include <linux/cpufreq.h>
+ #include <linux/firmware.h>
++#include <crypto/hash.h>
++#include <crypto/sha.h>
+ #include <linux/kthread.h>
+ #include <linux/dmaengine.h>
+ #include <linux/pxp_dma.h>
+@@ -250,6 +252,11 @@
+ 	bool in_init;
+ 	bool hw_ready;
+ 	bool hw_initializing;
++#ifdef CONFIG_LAB126
++	bool readom_waveform_verified;
++	bool readom_display_ready;
++	u32 panel_hwid;
++#endif
+ 	bool waiting_for_idle;
+ 	u32 auto_mode;
+ 	u32 upd_scheme;
+@@ -646,6 +653,55 @@
+ static void mxc_epdc_fb_flush_updates(struct mxc_epdc_fb_data *fb_data);
+ static int mxc_epdc_fb_blank(int blank, struct fb_info *info);
+ static int mxc_epdc_fb_init_hw(struct fb_info *info);
++
++#ifdef CONFIG_LAB126
++static char *readom_panel_sha256;
++module_param(readom_panel_sha256, charp, 0400);
++MODULE_PARM_DESC(readom_panel_sha256, "SHA-256 of the PW4 stock panel waveform");
++
++static bool readom_panel_requested(void)
++{
++	return readom_panel_sha256 && *readom_panel_sha256;
++}
++
++static int readom_check_waveform(const struct firmware *fw)
++{
++	const struct waveform_data_header *header;
++	struct crypto_shash *tfm;
++	struct shash_desc *desc;
++	u8 expected[SHA256_DIGEST_SIZE], actual[SHA256_DIGEST_SIZE];
++	int ret;
++
++	if (strlen(readom_panel_sha256) != 2 * sizeof(expected) ||
++	    hex2bin(expected, readom_panel_sha256, sizeof(expected)) ||
++	    fw->size < 256 || fw->size > 4 * 1024 * 1024)
++		return -EINVAL;
++
++	header = (const struct waveform_data_header *)fw->data;
++	if (sizeof(*header) + header->trc + 2 >= fw->size ||
++	    header->mc < WAVEFORM_MODE_GC16 ||
++	    header->mode_version != 0x41)
++		return -EINVAL;
++
++	tfm = crypto_alloc_shash("sha256", 0, 0);
++	if (IS_ERR(tfm))
++		return PTR_ERR(tfm);
++	desc = kmalloc(sizeof(*desc) + crypto_shash_descsize(tfm), GFP_KERNEL);
++	if (!desc) {
++		crypto_free_shash(tfm);
++		return -ENOMEM;
++	}
++	desc->tfm = tfm;
++	desc->flags = 0;
++	ret = crypto_shash_digest(desc, fw->data, fw->size, actual);
++	kfree(desc);
++	crypto_free_shash(tfm);
++	if (ret)
++		return ret;
++	return memcmp(expected, actual, sizeof(expected)) ? -EKEYREJECTED : 0;
++}
++#endif
++
+ static int pxp_legacy_process(struct mxc_epdc_fb_data *fb_data,
+ 			      u32 src_width, u32 src_height,
+ 			      struct mxcfb_rect *update_region);
+@@ -1789,7 +1845,7 @@
+ 	if (fb_data->xon_gpio) {
+ 		gpio_set_value(fb_data->xon_gpio, 1);
+ 		/* Turn on XON 30us before VEE, only for EVT1.2 and above*/
+-		if(idme_hwid_value >= HWID_EVT12_VAL)
++		if (fb_data->panel_hwid >= HWID_EVT12_VAL)
+ 			udelay(30);
+ 		dev_dbg(fb_data->dev,"%s: pull high xon gpio\n",__func__);
+ 	}
+@@ -1876,7 +1932,7 @@
+ 			schedule_delayed_work(&fb_data->epdc_xon_done_work, msecs_to_jiffies(fb_data->xon_delay * 5));
+ 		} else {
+ 			/* Turn off XON 5ms after VEE Off to save power, only for EVT1.2 and above*/
+-			if(idme_hwid_value >= HWID_EVT12_VAL) {
++			if (fb_data->panel_hwid >= HWID_EVT12_VAL) {
+ 				/* based on lab measurement, Vee discharged time is 30 seconds  */
+ 				schedule_delayed_work(&fb_data->epdc_xon_done_work, msecs_to_jiffies(1000* 30));
+ 			}
+@@ -4266,6 +4322,7 @@
+  */
+ static int is_SW_mitigation_needed(struct fb_info *info)
+ {
++#if IS_ENABLED(CONFIG_BD71827_POWER)
+        int temp, batt_level;
+        int res = 0;
+        struct mxc_epdc_fb_data *fb_data = info ?
+@@ -4284,6 +4341,10 @@
+                dev_info(fb_data->dev,
+                        "SW mitigation needed temp=%dC battery = %d\n",temp, batt_level);
+        return res;
++#else
++       /* The RAM test requires the stock fuel gauge to report at least 60%. */
++       return 0;
++#endif
+ }
+ 
+ #endif // endif FIX_CURRENT_RESAMPLE
+@@ -4791,6 +4852,27 @@
+ 	}
+ }
+ 
++#ifdef CONFIG_LAB126
++static bool readom_marker_completed(struct mxc_epdc_fb_data *fb_data, u32 marker)
++{
++	struct completed_marker_store *store = &fb_data->marker_store;
++	unsigned int i;
++	bool completed = false;
++
++	mutex_lock(&store->store_mutex);
++	for (i = 0; i < store->num_marker; ++i) {
++		unsigned int index = (store->head + i) % MAX_NUM_PENDING_UPDATES;
++
++		if (store->marker[index] == marker) {
++			completed = true;
++			break;
++		}
++	}
++	mutex_unlock(&store->store_mutex);
++	return completed;
++}
++#endif
++
+ static int mxc_epdc_fb_wait_update_complete(struct mxcfb_update_marker_data *marker_data,
+ 						struct fb_info *info)
+ {
+@@ -4932,6 +5014,26 @@
+ 	int ret = -EINVAL;
+ 
+ 	switch (cmd) {
++#ifdef CONFIG_LAB126
++	case MXCFB_GET_READOM_INFO: {
++		struct mxc_epdc_fb_data *fb_data = (struct mxc_epdc_fb_data *)info;
++		struct mxcfb_readom_info state = { 0 };
++
++		if (!smp_load_acquire(&fb_data->readom_display_ready))
++			return -EAGAIN;
++		state.version = 2;
++		state.size = sizeof(state);
++		state.flags = 3;
++		state.mode_version = fb_data->wv_header->mode_version;
++		state.gc16_mode = WAVEFORM_MODE_GC16;
++		state.rotate = info->var.rotate;
++		state.xres = info->var.xres;
++		state.yres = info->var.yres;
++		state.temperature_auto = TEMP_USE_AUTO;
++		state.mode_count = fb_data->wv_header->mc + 1;
++		return copy_to_user(argp, &state, sizeof(state)) ? -EFAULT : 0;
++	}
++#endif
+ 	case MXCFB_SET_WAVEFORM_MODES:
+ 		{
+ 			struct mxcfb_waveform_modes modes;
+@@ -6320,7 +6422,8 @@
+ 	}
+ 
+ #if defined(CONFIG_LAB126)
+-	wfm_buf = read_mnt_wfm_v2(fb_data, &wfm_size) ;
++	if (!fb_data->readom_waveform_verified)
++		wfm_buf = read_mnt_wfm_v2(fb_data, &wfm_size);
+ 	if (wfm_buf)
+ 		wv_file = (struct mxcfb_waveform_data_file *)wfm_buf;
+ 	else
+@@ -6425,8 +6528,8 @@
+ 
+ static void mxc_epdc_hw_init(struct mxc_epdc_fb_data *fb_data)
+ {
+-	struct mxcfb_update_data update;
+-	struct mxcfb_update_marker_data upd_marker_data;
++	struct mxcfb_update_data update = { 0 };
++	struct mxcfb_update_marker_data upd_marker_data = { 0 };
+ 	struct fb_var_screeninfo *screeninfo = &fb_data->epdc_fb_var;
+ 	u32 xres, yres;
+ 	int ret;
+@@ -6494,10 +6597,21 @@
+ 	update.temp = TEMP_USE_AMBIENT;
+ 	update.flags = 0;
+ 	update.dither_mode = 0;
++#ifdef CONFIG_LAB126
++	if (fb_data->readom_waveform_verified) {
++		update.update_region.width = screeninfo->xres;
++		update.update_region.height = screeninfo->yres;
++		update.waveform_mode = WAVEFORM_MODE_GC16;
++		update.hist_bw_waveform_mode = WAVEFORM_MODE_GC16;
++		update.hist_gray_waveform_mode = WAVEFORM_MODE_GC16;
++	}
++#endif
+ 
+ 	upd_marker_data.update_marker = update.update_marker;
+ 
+-	mxc_epdc_fb_send_update(&update, &fb_data->info);
++	ret = mxc_epdc_fb_send_update(&update, &fb_data->info);
++	if (ret < 0)
++		return;
+ 
+ 	/* Block on initial update */
+ 	ret = mxc_epdc_fb_wait_update_complete(&upd_marker_data,
+@@ -6506,6 +6620,14 @@
+ 		dev_err(fb_data->dev,
+ 			"Wait for initial update complete failed."
+ 			" Error = 0x%x", ret);
++#ifdef CONFIG_LAB126
++	else if (fb_data->readom_waveform_verified && fb_data->wv_header) {
++		if (readom_marker_completed(fb_data, INIT_UPDATE_MARKER))
++			smp_store_release(&fb_data->readom_display_ready, true);
++		else
++			dev_err(fb_data->dev, "Readom initial refresh lacks hardware completion\n");
++	}
++#endif
+ }
+ 
+ static int request_builtin_firmware(struct mxc_epdc_fb_data *fb_data)
+@@ -6527,6 +6649,21 @@
+         struct mxc_epdc_fb_data *fb_data = (struct mxc_epdc_fb_data *)info;
+         int ret;
+         const struct firmware *fw;
++#ifdef CONFIG_LAB126
++	if (readom_panel_requested()) {
++		ret = request_firmware_direct(&fw, "imx/epdc/readom-panel.fw", fb_data->dev);
++		if (ret)
++			return ret;
++		ret = readom_check_waveform(fw);
++		if (ret) {
++			release_firmware(fw);
++			return ret;
++		}
++		fb_data->readom_waveform_verified = true;
++		mxc_epdc_fb_fw_handler(fw, fb_data);
++		return smp_load_acquire(&fb_data->readom_display_ready) ? 0 : -EIO;
++	}
++#endif
+         /*
+          * Create fw search string based on ID string in selected videomode.
+          * Format is "imx/epdc_[panel string].fw"
+@@ -6590,6 +6727,9 @@
+ 
+ 	void *wfm_buf = NULL;
+         size_t wfm_size;
++
++	if (readom_panel_requested())
++		return -EPERM;
+ 	wfm_buf = read_mnt_wfm_v2(fb_data, &wfm_size);
+ 	if(wfm_buf) {
+                 wv_file = (struct mxcfb_waveform_data_file *)wfm_buf;
+@@ -7048,7 +7188,22 @@
+ 	enum of_gpio_flags flag;
+ 	unsigned short *wk_p;
+         int vcom_mv;
++	u32 panel_hwid = idme_hwid_value, calibration;
++	s32 panel_vcom = idme_vcom_value;
+ 
++	if (readom_panel_requested()) {
++		struct device_node *chosen = of_find_node_by_path("/chosen");
++
++		ret = of_property_read_u32(chosen, "readom,panel-vcom-uv", &calibration);
++		if (!ret) {
++			panel_vcom = (s32)calibration;
++			ret = of_property_read_u32(chosen, "readom,panel-hwid", &panel_hwid);
++		}
++		of_node_put(chosen);
++		if (ret || panel_vcom < -5002000 || panel_vcom > -625000 ||
++		    !panel_hwid || panel_hwid > 255)
++			return -EINVAL;
++	}
+ 
+ 	if (!np)
+ 		return -EINVAL;
+@@ -7126,8 +7281,9 @@
+ 		goto out_fbdata;
+ 	}
+ 
+-        printk(KERN_INFO "Panel VCOM settings: %d hwid: %d\n", idme_vcom_value, idme_hwid_value);
+-        vcom_mv = -idme_vcom_value/100; //idme_vcom_value is in uV, negative
++	fb_data->panel_hwid = panel_hwid;
++	dev_info(&pdev->dev, "Panel VCOM settings: %d hwid: %u\n", panel_vcom, panel_hwid);
++	vcom_mv = -(panel_vcom / 100); //idme_vcom_value is in uV, negative
+                                         //convert to "1/10 mV", because step is 21.5mv = 215 1/10mV)
+ 
+         if(vcom_mv > 50020 ) {
+--- a/include/uapi/linux/mxcfb.h
++++ b/include/uapi/linux/mxcfb.h
+@@ -213,6 +213,13 @@
+ #define MXCFB_SET_WAVEFORM_MODES	_IOW('F', 0x2B, struct mxcfb_waveform_modes)
+ #define MXCFB_SET_TEMPERATURE		_IOW('F', 0x2C, int32_t)
+ #define MXCFB_SET_AUTO_UPDATE_MODE	_IOW('F', 0x2D, __u32)
++/* Readom startup state. Version 2 selects the native 80-byte EPDC update. */
++struct mxcfb_readom_info {
++	__u32 version, size, flags, mode_version, gc16_mode, rotate, xres, yres;
++	__u32 temperature_auto, mode_count, reserved[6];
++};
++#define MXCFB_GET_READOM_INFO		_IOR('F', 0x80, struct mxcfb_readom_info)
++
+ #define MXCFB_SEND_UPDATE		_IOW('F', 0x2E, struct mxcfb_update_data)
+ #define MXCFB_WAIT_FOR_UPDATE_COMPLETE	_IOWR('F', 0x2F, struct mxcfb_update_marker_data)
+ #define MXCFB_SET_PWRDOWN_DELAY		_IOW('F', 0x30, int32_t)

@@ -1,0 +1,136 @@
+--- a/arch/arm/mach-imx/busfreq-imx.c
++++ b/arch/arm/mach-imx/busfreq-imx.c
+@@ -730,16 +730,21 @@
+ 
+ void request_high_bus_freq_handler(void)
+ {
+-    queue_delayed_work_on(0, k_req_high_bus_freq_wk, &high_bus_freq_wq_request, 0);
++	if (smp_load_acquire(&bus_freq_scaling_initialized))
++		queue_delayed_work_on(0, k_req_high_bus_freq_wk, &high_bus_freq_wq_request, 0);
+ }
+ 
+ void release_high_bus_freq_handler(void)
+ {
+-    queue_delayed_work_on(0, k_req_high_bus_freq_wk, &high_bus_freq_wq_release, 0);
++	if (smp_load_acquire(&bus_freq_scaling_initialized))
++		queue_delayed_work_on(0, k_req_high_bus_freq_wk, &high_bus_freq_wq_release, 0);
+ }
+ 
+ void release_high_bus_freq_handler_with_timer(unsigned int milisecs)
+ {
++	if (!smp_load_acquire(&bus_freq_scaling_initialized))
++		return;
++
+ 	pr_info("Release hi-bus-freq in %d milisecs.\n", milisecs);
+ 	queue_delayed_work_on(0, k_req_high_bus_freq_wk, &high_bus_freq_wq_release_with_timer, msecs_to_jiffies(milisecs));
+ }
+@@ -1153,7 +1158,7 @@
+ 
+ static int busfreq_probe(struct platform_device *pdev)
+ {
+-	u32 err;
++	int err;
+ 
+ 	busfreq_dev = &pdev->dev;
+ 
+@@ -1291,13 +1296,6 @@
+ 		}
+ 	}
+ 
+-	err = sysfs_create_file(&busfreq_dev->kobj, &dev_attr_enable.attr);
+-	if (err) {
+-		dev_err(busfreq_dev,
+-		       "Unable to register sysdev entry for BUSFREQ");
+-		return err;
+-	}
+-
+ 	if (of_property_read_u32(pdev->dev.of_node, "fsl,max_ddr_freq",
+ 			&ddr_normal_rate)) {
+ 		dev_err(busfreq_dev, "max_ddr_freq entry missing\n");
+@@ -1311,29 +1309,7 @@
+ 	ultra_low_bus_freq_mode = 0;
+ 	cur_bus_freq_mode = BUS_FREQ_HIGH;
+ 
+-	bus_freq_scaling_is_active = 1;
+-	bus_freq_scaling_initialized = 1;
+-
+ 	ddr_low_rate = LPAPM_CLK;
+-
+-	/* Need workq with high priority to pull bus freq. */
+-	k_req_high_bus_freq_wk = alloc_workqueue("high_bus_freq", WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
+-	if (!k_req_high_bus_freq_wk) {
+-		pr_err("Creation of k_req_high_bus_freq_wk failed\n");
+-		return -EFAULT;
+-	}
+-
+-	INIT_DELAYED_WORK(&bus_freq_daemon, bus_freq_daemon_handler);
+-	INIT_DELAYED_WORK(&low_bus_freq_handler, reduce_bus_freq_handler);
+-	INIT_DELAYED_WORK(&high_bus_freq_wq_request, &high_bus_freq_request_handler);
+-	INIT_DELAYED_WORK(&high_bus_freq_wq_release, &high_bus_freq_release_handler);
+-	INIT_DELAYED_WORK(&high_bus_freq_wq_release_with_timer, &high_bus_freq_release_handler);
+-	register_pm_notifier(&imx_bus_freq_pm_notifier);
+-	register_reboot_notifier(&imx_busfreq_reboot_notifier);
+-
+-	/* enter low bus mode if no high speed device enabled */
+-	schedule_delayed_work(&bus_freq_daemon,
+-		msecs_to_jiffies(10000));
+ 
+ 	/*
+ 	 * Need to make sure to an entry for the ddr freq change code
+@@ -1355,6 +1331,7 @@
+ 			TT_ATTRIB_NON_CACHEABLE_1M;
+ 	}
+ 
++	err = -EINVAL;
+ 	if (cpu_is_imx7d()) {
+ 		ddr_type = imx_ddrc_get_ddr_type();
+ 		/* reduce ddr3 normal rate to 400M due to CKE issue on TO1.1 */
+@@ -1382,6 +1359,11 @@
+ 		err = init_mmdc_lpddr2_settings(pdev);
+ 	}
+ 
++	if (err) {
++		dev_err(busfreq_dev, "Busfreq init of ddr controller failed\n");
++		return err;
++	}
++
+ 	if (cpu_is_imx6sx()) {
+ 		/* if M4 is enabled and rate > 24MHz, add high bus count */
+ 		if (imx_src_is_m4_enabled() &&
+@@ -1394,10 +1376,35 @@
+ 		imx_mu_lpm_ready(true);
+ 	}
+ 
++	/* Need workq with high priority to pull bus freq. */
++	k_req_high_bus_freq_wk = alloc_workqueue("high_bus_freq", WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
++	if (!k_req_high_bus_freq_wk) {
++		pr_err("Creation of k_req_high_bus_freq_wk failed\n");
++		return -EFAULT;
++	}
++
++	INIT_DELAYED_WORK(&bus_freq_daemon, bus_freq_daemon_handler);
++	INIT_DELAYED_WORK(&low_bus_freq_handler, reduce_bus_freq_handler);
++	INIT_DELAYED_WORK(&high_bus_freq_wq_request, &high_bus_freq_request_handler);
++	INIT_DELAYED_WORK(&high_bus_freq_wq_release, &high_bus_freq_release_handler);
++	INIT_DELAYED_WORK(&high_bus_freq_wq_release_with_timer, &high_bus_freq_release_handler);
++	err = sysfs_create_file(&busfreq_dev->kobj, &dev_attr_enable.attr);
+ 	if (err) {
+-		dev_err(busfreq_dev, "Busfreq init of ddr controller failed\n");
++		dev_err(busfreq_dev, "Unable to register sysdev entry for BUSFREQ\n");
++		destroy_workqueue(k_req_high_bus_freq_wk);
++		k_req_high_bus_freq_wk = NULL;
+ 		return err;
+ 	}
++
++	bus_freq_scaling_is_active = 1;
++	smp_store_release(&bus_freq_scaling_initialized, 1);
++	register_pm_notifier(&imx_bus_freq_pm_notifier);
++	register_reboot_notifier(&imx_busfreq_reboot_notifier);
++
++	/* enter low bus mode if no high speed device enabled */
++	schedule_delayed_work(&bus_freq_daemon,
++		msecs_to_jiffies(10000));
++
+ 	return 0;
+ }
+ 

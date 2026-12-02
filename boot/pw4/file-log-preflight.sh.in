@@ -1,0 +1,44 @@
+[ "$("$B" cat /sys/block/loop0/loop/backing_file)" = /dev/mmcblk1p10 ] &&
+    [ "$("$B" cat /sys/block/loop0/loop/offset)" = 8192 ] &&
+    [ "$("$B" cat /sys/block/loop0/loop/sizelimit)" = 0 ] &&
+    [ "$("$B" cat /sys/class/block/mmcblk1p10/start)" = 2179072 ] &&
+    [ "$("$B" cat /sys/class/block/mmcblk1p10/size)" = 12763069 ] || fail runtime_log_volume_mismatch
+runtime_volume=$("$B" awk '$2 == "/mnt/base-us" && $3 == "vfat" && $4 ~ /^rw(,|$)/ {print $1}' /proc/mounts)
+case "$runtime_volume" in /dev/loop/0|/dev/loop0) ;; *) fail runtime_log_stock_mount_mismatch ;; esac
+
+# The stock busybox on 5.15.1.1 has no mount applet: "busybox mount" exits
+# 127 here. Use a real mount binary when the firmware ships one, and keep
+# busybox only as the last resort. A failed remount is a report line, not a
+# reason to skip the jump: sync has already run and the suspend callback
+# freezes user space.
+stock_mount() {
+    for mount_candidate in /bin/mount /usr/bin/mount /sbin/mount; do
+        [ -x "$mount_candidate" ] || continue
+        "$mount_candidate" "$@"
+        mount_status=$?
+        [ "$mount_status" -eq 0 ] && { stock_mount_backend=$mount_candidate; return 0; }
+        [ "$mount_status" -eq 127 ] || return "$mount_status"
+    done
+    stock_mount_backend=busybox
+    "$B" mount "$@"
+}
+
+remount_user_volume() {
+    stock_mount -t vfat -o "remount,$1" "$runtime_volume" /mnt/base-us
+}
+
+restore_runtime_volume() {
+    remount_user_volume rw || return 1
+    runtime_volume_readonly=0
+}
+
+printf '%s\n' "$READOM_BOOT_TOKEN" | "$B" grep -Eqx 'run[.][a-zA-Z0-9]{6}-[123]' || fail runtime_log_token_invalid
+runtime_log_dir=/mnt/us/readom-pw4-runtime
+"$B" mkdir -p "$runtime_log_dir" || fail runtime_log_directory_failed
+[ ! -e "$runtime_log_dir/$READOM_BOOT_TOKEN.txt" ] || fail runtime_log_already_exists
+armed=$("$B" mktemp "$runtime_log_dir/.armed.XXXXXX") || fail runtime_log_arm_failed
+if ! printf '%s\n' "$READOM_BOOT_TOKEN" > "$armed" || ! "$B" mv "$armed" "$runtime_log_dir/armed.txt"; then
+    "$B" rm -f "$armed"
+    fail runtime_log_arm_failed
+fi
+say "runtime_log=$READOM_BOOT_TOKEN.txt"

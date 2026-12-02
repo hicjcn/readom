@@ -510,6 +510,8 @@ static int write_all(const char *p, const unsigned char *data, size_t bytes)
 static enum inst_code download(struct run *r)
 {
 	const struct inst_release *rel = r->rel;
+	if (!rel->payload_origins)
+		return stop(r, INST_E_OFFLINE, 0, "copy %s to documents/", rel->payload_name);
 	if (!r->ops->online(r->ops->ctx))
 		return stop(r, INST_E_OFFLINE, 0, "Wi-Fi is not connected");
 	int64_t now = r->ops->now(r->ops->ctx);
@@ -529,7 +531,7 @@ static enum inst_code download(struct run *r)
 	 * every origin has said it, it is the release that is missing and not the
 	 * route.
 	 */
-	const int origins = rel->payload_origins > 0 ? rel->payload_origins : 1;
+	const int origins = rel->payload_origins;
 	int origin = 0, idle = 0, refused = 0;
 	for (int attempt = 1; attempt <= DOWNLOAD_ATTEMPTS * origins; attempt++) {
 		int64_t before = file_size(r->part_path);
@@ -1777,6 +1779,8 @@ static enum inst_code ensure(struct run *r)
 			if (here == (int64_t)rel->payload.bytes)
 				payload = r->download_payload;
 		}
+		if (!payload && !rel->payload_origins)
+			return stop(r, INST_E_OFFLINE, 0, "copy %s to documents/", rel->payload_name);
 	}
 	/* A part left behind by a server that sent more than the manifest says can
 	 * neither become the payload nor be resumed. Deleting it here rather than in

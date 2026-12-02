@@ -43,7 +43,7 @@ CXXFLAGS = ['-std=c++14', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-fexcepti
 
 # name, kind, what to run, whether it needs Linux. 'python': the script, run
 # as itself. 'c': sources compiled together and run; a source entry beginning
-# with '-I' is an include path instead. 'linux' marks a test that needs Linux
+# with '-I' is an include path instead, one with '-D' a macro. 'linux' marks a test that needs Linux
 # headers (device mapper, FIBMAP) and is skipped elsewhere.
 TESTS = [
     ('patch-series', 'python', ['tools/tests/test_patch_series.py'], False),
@@ -135,6 +135,10 @@ TESTS = [
     # when it was read, a restart between the samples, a field that moved.
     ('sleep-power', 'python', ['tools/tests/test_sleep_power.py'], False),
     ('reuse', 'python', ['tools/tests/test_reuse.py'], False),
+    # The PW4 module's pins of the stock kernel: with any_firmware, not its build string.
+    ('module-lock', 'python', ['tools/tests/test_module_lock.py'], False),
+    # A 5.15.1.1 device's own memory becomes its profile (tools/pw4-profile.py).
+    ('pw4-profile', 'python', ['tools/tests/test_pw4_profile.py'], False),
     ('launcher-call-sites', 'python', ['tools/tests/test_launcher_call_sites.py'], False),
     ('verify-script', 'python', ['tools/tests/test_verify_script.py'], False),
     ('verify-device-answers', 'python', ['tools/tests/test_verify_device_answers.py'], False),
@@ -153,9 +157,31 @@ TESTS = [
     ('adbd-functions', 'python', ['tools/kernel-hardware/tests/test_adbd.py'], False),
     ('allocation-ranges', 'c', ['-Iboot/handoff', 'boot/handoff/tests/test-allocation-ranges.c',
                                 'boot/handoff/pw3_plan.c'], False),
+    ('allocation-ranges-fdt', 'c', ['-Iboot/handoff', 'boot/handoff/tests/test-allocation-ranges-fdt.c',
+                                    'boot/handoff/pw3_plan.c'], False),
+    # The 5.15.1.1 RAM-boot bring-up (boot/pw4/): the plan, the DMA state, the
+    # marker the stock preflight leaves, and the USB result parser.
+    ('pw4-handoff-plan', 'c', ['boot/pw4/test-handoff-plan.c'], False),
+    ('pw4-dma-state', 'c', ['boot/pw4/test-dma-state.c'], False),
+    ('pw4-log-token', 'c', ['boot/pw4/test-log-token.c'], False),
+    ('pw4-usb-results', 'python', ['boot/pw4/test_usb_results.py'], False),
     ('device-data', 'c', ['boot/devicedata/tests/devicedata_test.c',
                           'boot/devicedata/devicedata.c', 'boot/handoff/pw3_plan.c'], False),
+    ('device-data-fdt', 'c', ['-DPW_DEVICE_TREE', 'boot/devicedata/tests/devicedata_fdt_test.c',
+                              'boot/devicedata/devicedata.c', 'boot/handoff/pw3_plan.c',
+                              'boot/handoff/pw4_fdt.c', 'boot/handoff/sha256.c'], False),
+    # The PW4's identity check and device archive, made on the device where the
+    # development jumps made them on a computer (porting/make-device-archive.py).
+    ('device-data-tree', 'c', ['-DPW_DEVICE_TREE', 'boot/devicedata/tests/devicedata_tree_test.c',
+                               'boot/devicedata/devicedata.c', 'boot/handoff/pw3_plan.c',
+                               'boot/handoff/pw4_fdt.c', 'boot/handoff/sha256.c'], False),
+    # The PW4's PID 1 puts the RPMB size the Android kernel lists in the line
+    # the device side could only fill with the maintainer's (pw4-rpmb.h).
+    ('pw4-rpmb', 'c', ['boot/handoff-init/tests/rpmb_test.c'], False),
     ('user-log', 'c', ['boot/launcher/tests/userlog_test.c', 'boot/launcher/userlog.c'], False),
+    # The same filter as the PW4's helper is built (its eMMC is mmc1, its Wi-Fi mmc0).
+    ('user-log-pw4', 'c', ['-DCHECK_PROFILE=3', 'boot/launcher/tests/userlog_pw4_test.c',
+                           'boot/launcher/userlog.c'], False),
     ('report-area', 'c', ['-Idevice/amazon/pw3/report', 'boot/launcher/tests/report_test.c'], False),
     # The report PID 1 writes when it refuses to start. It is the path that only
     # runs after something has already gone wrong, so without this it would
@@ -393,6 +419,14 @@ FFS = ('ffs-lifecycle', 'tools/kernel-hardware/tests/test_ffs_lifecycle.py',
 # What each of the others needs before it can run, in the words of whoever
 # would have to provide it.
 ELSEWHERE = [
+    # The PW4 handoff in QEMU: two kernels and docker image of its own, built as
+    # device/amazon/pw4/porting/qemu/README.md says; minutes, so run by hand.
+    ('pw4-handoff-in-qemu', 'boot/handoff/tests/run_qemu_pw4.py',
+     'the two QEMU kernels and the pw4_qemu image of device/amazon/pw4/porting/qemu/README.md'),
+    ('pw4-ram-boot-in-qemu', 'boot/pw4/run_qemu_handoff.py',
+     'the storage-free PW4 RAM kernel build and payload, ARM cross tools, QEMU, and GDB'),
+    ('pw4-binder-in-qemu', 'boot/pw4/run_qemu_binder.py',
+     'the PW4 Binder VExpress kernel build, an ARM userspace compiler, and QEMU'),
 ]
 
 HISTORY = ('private-data-history', 'tools/check-private-data.py',
@@ -408,6 +442,12 @@ OBSERVER = Path('/mnt/build-share/minimal-linux-observer-qemu-v2')
 HANDOFF_QEMU = ('handoff-in-qemu', 'boot/handoff/tests/run_qemu.py',
                 'the loader-stage kernel (tools/build-loader-stage-kernel.sh) and the '
                 'RAM-only observer, in the build VM')
+
+# The PW4 device-tree rules (boot/handoff/pw4_fdt.c): blobs are made with dtc,
+# from the system or a kernel build's scripts/dtc (READOM_DTC).
+DTC = os.environ.get('READOM_DTC') or shutil.which('dtc')
+PW4_FDT = ('pw4-fdt', 'boot/handoff/tests/test_fdt.py',
+           'dtc: on the PATH, or a kernel build\'s scripts/dtc/dtc in READOM_DTC')
 
 # The launcher and its helper on ARM under the device owner's own shell. It
 # builds the virtual profile of both itself, so what it wants is the kernel, the
@@ -475,7 +515,8 @@ def cpp_compiler_works(cxx, work):
 
 def run_c(sources, cc, work, arguments=(), flags=None):
     includes = ['-I' + str(ROOT / s[2:]) for s in sources if s.startswith('-I')]
-    files = [str(ROOT / s) for s in sources if not s.startswith('-I')]
+    includes += [s for s in sources if s.startswith('-D')]
+    files = [str(ROOT / s) for s in sources if not s.startswith(('-I', '-D'))]
     binary = work / (Path(files[0]).stem + '.bin')
     build = subprocess.run([cc] + (flags or CFLAGS) + includes + files + ['-o', str(binary)],
                            cwd=str(ROOT), capture_output=True, text=True)
@@ -548,7 +589,7 @@ def main():
         tests.append((INSTALLER[0], 'python', [INSTALLER[1], '--zstd-archive', archive], True))
     else:
         elsewhere.insert(0, INSTALLER)
-    if (platform.system() == 'Linux' and shutil.which('mkfs.vfat') and
+    if (platform.system() == 'Linux' and shutil.which('mkfs.vfat') and shutil.which('sudo') and
             not subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode):
         tests.append((FATCHECK[0], 'python', [FATCHECK[1]], True))
     else:
@@ -628,6 +669,10 @@ def main():
                       [FONT_AOSP[1], '--aosp-tree', str(AOSP_TREE)], False))
     else:
         elsewhere.insert(0, FONT_AOSP)
+    if DTC:
+        tests.append((PW4_FDT[0], 'python', [PW4_FDT[1], '--dtc', DTC], False))
+    else:
+        elsewhere.insert(0, PW4_FDT)
     if (LOADER_KERNEL / 'zImage').is_file() and (OBSERVER / 'initramfs.cpio.gz').is_file():
         tests.append((HANDOFF_QEMU[0], 'steps',
                       [[HANDOFF_QEMU[1], '--output', '{work}/handoff-qemu']], True))
@@ -708,7 +753,7 @@ def main():
     if args.list:
         for name, kind, what, linux in tests:
             parts = what[0] if kind == 'steps' else what
-            first = next(s for s in parts if not s.startswith('-I'))
+            first = next(s for s in parts if not s.startswith(('-I', '-D')))
             print('%-20s %-7s %s%s' % (name, kind, first, '   (Linux only)' if linux else ''))
         for name, where, needs in elsewhere:
             print('%-20s %-7s %s   (needs %s)' % (name, 'elsewhere', where, needs))

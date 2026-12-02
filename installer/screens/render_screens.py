@@ -16,8 +16,11 @@ Outputs:
 Usage: render_screens.py --manifest PAYLOAD/manifest.json --cjk-font NotoSansCJK-Regular.ttc
                          --latin-font Roboto-Regular.ttf --latin-title-font Roboto-Medium.ttf --output DIR
 """
-import argparse, hashlib, json, os, platform, re, subprocess, sys
+import argparse, hashlib, json, re, subprocess, sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'boot'))
+import build_host   # noqa: E402
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -139,7 +142,7 @@ AGAIN_EN = ('If you end up back in the library, tap it again: a damaged system f
 BOOT_BODY = [(STUCK_ZH, STUCK_EN), (AGAIN_ZH, AGAIN_EN)]
 
 
-def screens(payload_mb, payload_name, supported):
+def screens(payload_mb, payload_name, supported, local_payload=False):
     """Each screen: (name, title_zh, title_en, [(text_zh, text_en)], progress, number).
 
     payload_name is on two of these screens because it is the one thing the
@@ -326,6 +329,15 @@ def screens(payload_mb, payload_name, supported):
     # sentence of the text and not a paragraph of its own, because E401 draws
     # its number under the text, and a paragraph between "the space below" and
     # the number would put the number under the wrong sentence.
+    if local_payload:
+        copy_zh = '请用电脑将 %s 拷进 Kindle 盘的 documents 文件夹，然后%s。' % (payload_name, tap)
+        copy_en = ('Copy %s into the documents folder on the Kindle drive from a computer, '
+                   'then tap Readom in the library again.') % payload_name
+        local_errors = {
+            'E202': ('未找到完整的安装包。' + copy_zh, 'The complete package was not found. ' + copy_en),
+            'E302': ('安装包损坏。' + copy_zh, 'The package was damaged. ' + copy_en),
+        }
+        errors = [(code, *local_errors.get(code, (zh, en))) for code, zh, en in errors]
     errors = [(code, zh + TAP_BACK_ZH, en + ' ' + TAP_BACK_EN) for code, zh, en in errors]
     for code, zh, en in errors:
         if code == 'STOPPED':
@@ -486,9 +498,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ['manifest', 'profile', 'cjk-font', 'latin-font', 'latin-title-font', 'output']:
         ap.add_argument('--' + name, type=Path, required=True)
+    ap.add_argument('--local-payload', action='store_true', help='show copy instructions for an offline package')
     a = ap.parse_args()
-    if platform.node() != 'lima-pw3' or os.geteuid() == 0:
-        sys.exit('Run as the builder in the build VM.')
+    build_host.load('Run as the builder in the build VM.')
     manifest = json.loads(a.manifest.read_text())
     payload_mb = round(manifest['files']['system']['bytes'] / 1e6)
     payload_name = manifest['files']['system']['name']
@@ -499,7 +511,7 @@ def main():
 
     profile = json.loads(a.profile.read_text())
     supported = (profile['supported_zh'], profile['supported_en'])
-    defs = screens(payload_mb, payload_name, supported)
+    defs = screens(payload_mb, payload_name, supported, a.local_payload)
     glyph_img, chars, xs, widths = glyphs(fonts)
     texts = [text_block(fonts, title_zh, title_en, paras) for _, title_zh, title_en, paras, _, _ in defs]
     # How tall each screen draws, as screen_render draws it: its text, then a
@@ -558,6 +570,7 @@ def main():
         previews[name] = sha(path.read_bytes())
 
     result = {'schema': 2, 'payload_mb': payload_mb, 'payload_name': payload_name,
+              'local_payload': a.local_payload,
               'supported': list(supported),
               'profile': a.profile.name, 'region': [REGION_X, REGION_Y, REGION_W, region_h],
               'screens': [d[0] for d in defs], 'screens_bin': {'bytes': len(blob), 'sha256': sha(blob)},

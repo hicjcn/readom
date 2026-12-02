@@ -1,0 +1,12 @@
+# Apply the existing PW3 setting to PW4 as well.
+diff --git a/Android.mk b/Android.mk
+--- a/Android.mk
++++ b/Android.mk
+@@ -105,6 +105,6 @@
+ # PW3 has no companion setup/backup feature and does not ship CTS shim APKs.
+ # Keep this list with the launcher actually selected by the PW3 product.
+-ifeq ($(TARGET_DEVICE),pw3)
++ifneq ($(filter pw3 pw4,$(TARGET_DEVICE)),)
+ LOCAL_OVERRIDES_PACKAGES += \
+     CtsShimPrebuilt CtsShimPrivPrebuilt WallpaperBackup CompanionDeviceManager
+ endif

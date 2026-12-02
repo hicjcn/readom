@@ -33,7 +33,7 @@ enum inst_code {
 	INST_E_LOW_BATTERY = 102,	/* below the minimum and not charging */
 	INST_E_RUNNING = 103,		/* another tap's installer is still working */
 	INST_E_DOWNLOAD = 201,		/* the download failed; what was downloaded is kept */
-	INST_E_OFFLINE = 202,		/* a download is needed and Wi-Fi is not connected */
+	INST_E_OFFLINE = 202,		/* payload missing and no source is reachable or configured */
 	INST_E_CLOCK = 203,		/* the device's clock is before the release: TLS would fail */
 	INST_E_PAYLOAD_BAD = 302,	/* the payload is incomplete or damaged; it was deleted */
 	INST_E_RELEASE = 303,		/* the release does not match its manifest, or is missing */
@@ -87,7 +87,7 @@ struct inst_release {
 	 * hash, and one holding a shorter file is refused by the length (and takes
 	 * only itself out of the running, not the release). */
 	const char *payload_urls[INST_MAX_ORIGINS];
-	int payload_origins;		/* how many of payload_urls are set, 1 or more */
+	int payload_origins;		/* how many URLs are set, 0 for local packages */
 	struct inst_image payload;
 	struct inst_image system;	/* what the payload unpacks to */
 	const unsigned char *template_data;	/* the empty data image, zstd */

@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: pw4-port <pw4-port@localhost>
+Date: Mon, 23 Nov 2026 17:07:30 +0800
+Subject: [PATCH] mmc: let sdhci-esdhc-imx drive the PW4 eMMC node when Falcon
+ is off
+
+The node is compatible "falcon_blk" with "nofalcon", which the esdhc
+probe already reads as ours when Falcon is not in use; and it spells
+non-removable "no-removable". The falcon_blk platform driver claimed
+the node even with Falcon unusable: it now leaves it.
+---
+ arch/arm/mach-imx/falcon_storage_plat.c | 10 ++++++++++
+ drivers/mmc/core/host.c                 |  4 +++-
+ drivers/mmc/host/sdhci-esdhc-imx.c      | 14 ++++++++++++++
+ 3 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-imx/falcon_storage_plat.c b/arch/arm/mach-imx/falcon_storage_plat.c
+index 70c7dca8..22436832 100644
+--- a/arch/arm/mach-imx/falcon_storage_plat.c
++++ b/arch/arm/mach-imx/falcon_storage_plat.c
+@@ -17,6 +17,7 @@
+ #include <linux/of_device.h>
+ #include <linux/of_irq.h>
+ #include <linux/falcon_storage.h>
++#include <asm/falcon_syscall.h>
+ 
+ #include <linux/clk.h>
+ 
+@@ -279,6 +280,15 @@ static int falcon_blk_platform_probe(struct platform_device *pdev)
+         int err;
+ 	struct pltfm_falcon_data *fln_data;
+ 
++	/*
++	 * Without a usable Falcon BIOS ("nofalcon", or none found) this host
++	 * is an ordinary uSDHC: leave it to sdhci-esdhc-imx, which takes the
++	 * node in that case, rather than claim it and have init_falcon_blk
++	 * fail later with the device still bound here.
++	 */
++	if (!can_use_falcon())
++		return -ENODEV;
++
+ 	fln_data = devm_kzalloc(&pdev->dev, sizeof(*fln_data), GFP_KERNEL);
+ 	if (!fln_data) {
+ 		err = -ENOMEM;
+diff --git a/drivers/mmc/core/host.c b/drivers/mmc/core/host.c
+index 4f81e81f..fae40fdd 100644
+--- a/drivers/mmc/core/host.c
++++ b/drivers/mmc/core/host.c
+@@ -445,7 +445,9 @@ int mmc_of_parse(struct mmc_host *host)
+ 	 */
+ 
+ 	/* Parse Card Detection */
+-	if (of_property_read_bool(np, "non-removable")) {
++	/* "no-removable": how the PW4's stock device tree spells it */
++	if (of_property_read_bool(np, "non-removable") ||
++	    of_property_read_bool(np, "no-removable")) {
+ 		host->caps |= MMC_CAP_NONREMOVABLE;
+ 		if (of_property_read_bool(np, "cd-post"))
+ 			host->caps2 |= MMC_CAP2_CD_POST;
+diff --git a/drivers/mmc/host/sdhci-esdhc-imx.c b/drivers/mmc/host/sdhci-esdhc-imx.c
+index b6a88c32..d8c53e39 100644
+--- a/drivers/mmc/host/sdhci-esdhc-imx.c
++++ b/drivers/mmc/host/sdhci-esdhc-imx.c
+@@ -271,6 +271,20 @@ static const struct of_device_id imx_esdhc_dt_ids[] = {
+ 	{ .compatible = "fsl,imx6q-usdhc", .data = &usdhc_imx6q_data, },
+ 	{ .compatible = "fsl,imx6ull-usdhc", .data = &usdhc_imx6ull_data, },
+ 	{ .compatible = "fsl,imx7d-usdhc", .data = &usdhc_imx7d_data, },
++#ifdef CONFIG_FALCON
++	/*
++	 * The PW4's eMMC host is described for the Falcon storage BIOS only
++	 * (compatible "falcon_blk") but carries "nofalcon", which the probe
++	 * below reads as "ours when Falcon is not in use". Match it so that
++	 * with Falcon off (the "nofalcon" boot argument) this driver can take
++	 * it, as the i.MX6SLL uSDHC it is -- with the i.MX6SX data, which is
++	 * what Amazon's own non-Falcon description of this board uses
++	 * (imx6sll-rex.dts: "fsl,imx6sll-usdhc", "fsl,imx6sx-usdhc"; HS200,
++	 * no HS400). With the i.MX7D data the card ran HS400 and every data
++	 * read timed out.
++	 */
++	{ .compatible = "falcon_blk", .data = &usdhc_imx6sx_data, },
++#endif
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, imx_esdhc_dt_ids);
+-- 
+2.53.0
+

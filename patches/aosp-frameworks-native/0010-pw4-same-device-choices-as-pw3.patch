@@ -1,0 +1,10 @@
+# Apply the existing PW3 setting to PW4 as well.
+diff --git a/services/surfaceflinger/Android.mk b/services/surfaceflinger/Android.mk
+--- a/services/surfaceflinger/Android.mk
++++ b/services/surfaceflinger/Android.mk
+@@ -52,4 +52,4 @@
+ # PW3 uses software GLES; constant whole-display clears do not need shaders.
+-ifeq ($(TARGET_DEVICE),pw3)
++ifneq ($(filter pw3 pw4,$(TARGET_DEVICE)),)
+     LOCAL_CFLAGS += -DPW3_SOFTWARE_FAST_CLEAR
+ endif

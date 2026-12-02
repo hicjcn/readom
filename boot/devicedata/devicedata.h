@@ -40,8 +40,11 @@ struct dd_profile {
      * (tools/tests/test_profile_matches_devicedata.py). */
     const char *kernel_release;  /* uname -r, and what /proc/version names */
     const char *kernel_version;  /* uname -v: the build number, date and time */
+    const char *user_disk;       /* sysfs name of the disk holding the user FAT */
+    const char *user_partition;  /* partition backing the stock user FAT loop */
 };
 extern const struct dd_profile dd_pw3_5_16_2_1_1;
+extern const struct dd_profile dd_pw4_5_18_1_1_1;
 
 /* What the build fixes. */
 struct dd_build {
@@ -62,6 +65,67 @@ struct dd_why { char text[160]; int other_device; };
 int dd_device_matches(const char *root, const struct dd_profile *profile, struct dd_why *why);
 int dd_atags(const char *root, const struct dd_profile *profile, const char *cmdline,
              uint32_t initrd_start, uint32_t initrd_size, struct dd_buf *out, struct dd_why *why);
+/* PW4: the stock device tree with the build's /chosen (see devicedata.c).
+ * Built with -DPW_DEVICE_TREE and boot/handoff/pw4_fdt.c + pw3_plan.c. */
+int dd_fdt(const char *root, const struct dd_profile *profile, const char *cmdline,
+           uint32_t initrd_start, uint32_t initrd_size, struct dd_buf *out, struct dd_why *why);
+/* The same; any_firmware: the stock command line is not compared with the
+ * profile's (the build's line is still the profile's, extended). */
+int dd_fdt_firmware(const char *root, const struct dd_profile *profile, int any_firmware, const char *cmdline,
+                    uint32_t initrd_start, uint32_t initrd_size, struct dd_buf *out, struct dd_why *why);
+
+#ifdef PW_DEVICE_TREE
+/* What a device-tree Kindle (PW4) fixes beyond struct dd_profile. Kept apart,
+ * and only in -DPW_DEVICE_TREE builds, so that a PW3 build of this file is the
+ * same object it was before the PW4 was added: nothing a PW3 runs changed.
+ * Also needs boot/handoff/sha256.c. */
+struct dd_pin { const char *path; size_t bytes; const char *sha256; };
+struct dd_tree_profile {
+    const struct dd_profile *base;   /* command line, user mount, Wi-Fi paths, kernel */
+    const char *compatible;          /* the first entry of the root node's compatible */
+    const char *disk;                /* the eMMC, e.g. mmcblk1 */
+    const char *user_partition;      /* the partition the user FAT is in, e.g. mmcblk1p10 */
+    /* Stock files the archive carries, read now and never stored: they are
+     * Amazon's and Broadcom's, so they reach the Android kernel only from the
+     * device they are on. Pinned by size and SHA256, read from a device: they
+     * are part of the firmware this build is for, as the kernel is. */
+    struct dd_pin epdc_firmware, wifi_firmware, bt_firmware;
+    size_t nvram_max;                /* the Wi-Fi NVRAM (base->wifi_board) is not pinned */
+    /* <disk>rpmb as the Android kernel lists it, in sectors. The PW4's stock
+     * kernel reaches the eMMC through Amazon's own storage driver, whose
+     * mmcblk1 has no RPMB device, while the Android kernel's mmc driver adds
+     * mmcblk1rpmb; preinit wants every one of the Android kernel's eMMC
+     * devices in the configuration (device/amazon/pw3/preinit/Board.h). Used
+     * only when the stock system lists none; 0: nothing added. */
+    uint64_t android_rpmb_sectors;
+    /* 1: any firmware of this model. The board (compatible) is still checked;
+     * the stock command line and kernel build are not, and the three files
+     * above are taken as the device has them (any regular file up to
+     * DD_ANY_FIRMWARE_MAX) instead of by size and SHA256. A firmware whose
+     * kernel the handoff module does not fit is stopped when the module is
+     * loaded (the stock kernel checks module symbol versions). 0: pinned. */
+    int any_firmware;
+};
+#define DD_ANY_FIRMWARE_MAX (8u << 20)
+extern const struct dd_tree_profile dd_pw4_rex_5_18_1_1_1;
+/* dd_device_matches and dd_archive for such a Kindle. The archive carries the
+ * EPDC firmware, the Wi-Fi firmware and NVRAM, the Bluetooth patch file and
+ * the storage entry's configuration; no waveform: the Android kernel's PID 1
+ * reads the panel's own from its partition (boot/handoff-init/pw4-handoff-init.c). */
+int dd_tree_device_matches(const char *root, const struct dd_tree_profile *profile, struct dd_why *why);
+int dd_tree_archive(const char *root, const struct dd_tree_profile *profile, const struct dd_build *build,
+                    struct dd_buf *out, struct dd_why *why);
+/* Copies of the stock files the entry carries (build_launcher.py
+ * --bundled-firmware), for a profile with any_firmware: each one is used only
+ * when the device's own file is missing, empty or too large. A NULL pointer:
+ * none carried for that file. */
+struct dd_bundled {
+    const unsigned char *epdc, *wifi, *nvram, *bt;
+    size_t epdc_size, wifi_size, nvram_size, bt_size;
+};
+int dd_tree_archive_bundled(const char *root, const struct dd_tree_profile *profile, const struct dd_build *build,
+                            const struct dd_bundled *bundled, struct dd_buf *out, struct dd_why *why);
+#endif
 int dd_archive(const char *root, const struct dd_profile *profile, const struct dd_build *build,
                struct dd_buf *out, struct dd_why *why);
 
